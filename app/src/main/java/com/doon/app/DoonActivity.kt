@@ -22,6 +22,7 @@ import com.doon.app.glyph.GlyphController
 import com.doon.app.input.GyroController
 import com.doon.app.input.HapticController
 import com.doon.app.render.MatrixRenderer
+import com.doon.app.ui.BlindControlView
 import com.doon.app.ui.ControlOverlay
 import com.doon.app.ui.CropFrameView
 import com.doon.app.ui.RenderSettingsView
@@ -56,6 +57,7 @@ class DoonActivity : AppCompatActivity() {
     private lateinit var cropFrame: CropFrameView
     private lateinit var glyphPreview: ImageView
     private lateinit var renderSettings: RenderSettingsView
+    private lateinit var blindControls: BlindControlView
     private lateinit var statusText: TextView
 
     private var glyphMode = GlyphMode.OFF
@@ -319,6 +321,18 @@ class DoonActivity : AppCompatActivity() {
         }
         rootLayout.addView(renderSettings)
 
+        // Blind controls for FULLGLYPH mode (playing on the back)
+        blindControls = BlindControlView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            visibility = View.GONE
+            onButton = { name, pressed -> handleButton(name, pressed) }
+            onHapticTick = { haptic.menuClick() }
+        }
+        rootLayout.addView(blindControls)
+
         // Glyph preview — top right
         glyphPreview = ImageView(this).apply {
             scaleType = ImageView.ScaleType.FIT_CENTER
@@ -512,7 +526,12 @@ class DoonActivity : AppCompatActivity() {
         glyphPreview.visibility = if (glyphMode == GlyphMode.OFF) View.GONE else View.VISIBLE
         haptic.menuClick()
         if (glyphMode == GlyphMode.OFF) glyph.clear()
-        gameView.visibility = if (glyphMode == GlyphMode.FULLGLYPH) View.GONE else View.VISIBLE
+
+        // FULLGLYPH: hide game view + normal controls, show blind controls
+        val isFullGlyph = glyphMode == GlyphMode.FULLGLYPH
+        gameView.visibility = if (isFullGlyph) View.GONE else View.VISIBLE
+        controls.visibility = if (isFullGlyph) View.GONE else View.VISIBLE
+        blindControls.visibility = if (isFullGlyph) View.VISIBLE else View.GONE
     }
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
@@ -561,6 +580,27 @@ class DoonActivity : AppCompatActivity() {
                     // Gyro turning → mouse movement
                     val turnDelta = (gyro.turnRate * 5).toInt()
                     if (turnDelta != 0) doom.mouseMove(turnDelta, 0)
+
+                    // In FULLGLYPH mode: gyro pitch controls forward/backward movement
+                    if (glyphMode == GlyphMode.FULLGLYPH) {
+                        val pitch = gyro.pitchRate
+                        val threshold = 0.8f
+                        // Tilt forward = walk forward, tilt back = walk backward
+                        if (pitch < -threshold && DoomEngine.KEY_UP !in heldKeys) {
+                            heldKeys.add(DoomEngine.KEY_UP)
+                            doom.keyDown(DoomEngine.KEY_UP)
+                        } else if (pitch >= -threshold && DoomEngine.KEY_UP in heldKeys) {
+                            heldKeys.remove(DoomEngine.KEY_UP)
+                            doom.keyUp(DoomEngine.KEY_UP)
+                        }
+                        if (pitch > threshold && DoomEngine.KEY_DOWN !in heldKeys) {
+                            heldKeys.add(DoomEngine.KEY_DOWN)
+                            doom.keyDown(DoomEngine.KEY_DOWN)
+                        } else if (pitch <= threshold && DoomEngine.KEY_DOWN in heldKeys) {
+                            heldKeys.remove(DoomEngine.KEY_DOWN)
+                            doom.keyUp(DoomEngine.KEY_DOWN)
+                        }
+                    }
 
                     val frame = doom.tick()
                     val state = doom.getGameState()
