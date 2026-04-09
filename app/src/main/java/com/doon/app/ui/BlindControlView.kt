@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.RectF
 import android.os.Build
 import android.util.AttributeSet
 import android.view.MotionEvent
@@ -92,14 +93,25 @@ class BlindControlView @JvmOverloads constructor(
         canvas.drawLine(midX, 0f, midX, h, paint)
 
         // Corner labels
-        paint.textSize = 28f
-        paint.color = Color.argb(40, 255, 255, 255)
+        paint.textSize = 32f
+        paint.color = Color.argb(60, 255, 255, 255)
         // Bottom-left = WPN (mirrored: physically bottom-right when looking at back)
         canvas.drawText("WPN", safeLeft + 60, h - safeBottom - 20, paint)
         // Bottom-right = ESC
         canvas.drawText("ESC", w - safeRight - 60, h - safeBottom - 20, paint)
-        // Top-center = GLYPH
-        canvas.drawText("MODE", w / 2, safeTop + 40, paint)
+
+        // Top-center = EXIT MODE — big bright button so you can find it blind
+        val exitW = 200 * (context.resources.displayMetrics.density)
+        val exitH = 60 * (context.resources.displayMetrics.density)
+        val exitLeft = (w - exitW) / 2
+        val exitTop = safeTop + 10
+        val exitActive = pointerZones.values.contains("GLYPH")
+        paint.color = if (exitActive) Color.argb(220, 255, 60, 60) else Color.argb(150, 255, 60, 60)
+        paint.style = Paint.Style.FILL
+        canvas.drawRoundRect(RectF(exitLeft, exitTop, exitLeft + exitW, exitTop + exitH), 20f, 20f, paint)
+        paint.color = Color.WHITE
+        paint.textSize = 36f
+        canvas.drawText("EXIT GLYPH", w / 2, exitTop + exitH / 2 + 12, paint)
 
         // Gyro hint
         paint.textSize = 20f
@@ -166,8 +178,8 @@ class BlindControlView @JvmOverloads constructor(
     private fun classifyZone(x: Float, y: Float, w: Float, h: Float): String {
         val cornerSize = 0.20f // fraction of screen for corner zones
 
-        // Top center strip = GLYPH mode toggle
-        if (y < h * 0.12f && x > w * 0.3f && x < w * 0.7f) return "GLYPH"
+        // Top center strip = EXIT GLYPH mode (generous hit zone)
+        if (y < h * 0.15f && x > w * 0.15f && x < w * 0.85f) return "GLYPH"
 
         // Bottom-left corner = WEAPON
         if (y > h * (1 - cornerSize) && x < w * cornerSize) return "WEAPON"

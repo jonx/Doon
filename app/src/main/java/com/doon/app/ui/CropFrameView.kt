@@ -10,12 +10,11 @@ import android.view.MotionEvent
 import android.view.View
 
 /**
- * Draggable/resizable crop rectangle overlaid on the game view.
- * The selected region is what gets sent to the Glyph Matrix.
+ * Draggable crop rectangle that works in BITMAP coordinates (0-1).
  *
- * - Drag the center to move
- * - Drag edges/corners to resize
- * - Everything outside the rectangle is dimmed
+ * The view knows where the game image sits on screen (gameRect)
+ * and maps all touch/draw operations through that. The crop values
+ * it stores and reports are always bitmap fractions (0-1), not screen fractions.
  */
 class CropFrameView @JvmOverloads constructor(
     context: Context,
@@ -24,11 +23,17 @@ class CropFrameView @JvmOverloads constructor(
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
 
-    // Crop rect in fraction of view size (0..1)
+    // Crop rect in BITMAP fractions (0..1 of the 320x200 Doom framebuffer)
     var cropLeft = 0.0f
     var cropTop = 0.0f
     var cropRight = 1.0f
-    var cropBottom = 0.80f  // default: cut status bar
+    var cropBottom = 0.80f
+
+    // Where the game image sits on screen, in pixels
+    var gameScreenLeft = 0f
+    var gameScreenTop = 0f
+    var gameScreenRight = 0f
+    var gameScreenBottom = 0f
 
     var onCropChanged: ((left: Float, top: Float, right: Float, bottom: Float) -> Unit)? = null
     var onDone: (() -> Unit)? = null
@@ -41,14 +46,29 @@ class CropFrameView @JvmOverloads constructor(
 
     private enum class DragMode { NONE, MOVE, LEFT, RIGHT, TOP, BOTTOM, TL, TR, BL, BR }
     private var dragMode = DragMode.NONE
-    private var dragStartX = 0f
-    private var dragStartY = 0f
+    private var dragStartBmpX = 0f
+    private var dragStartBmpY = 0f
     private var dragStartCropL = 0f
     private var dragStartCropT = 0f
     private var dragStartCropR = 0f
     private var dragStartCropB = 0f
 
-    private val handleSize = 0.04f // fraction of screen width for edge grab zone
+    // How close (in bitmap fracs) you need to be to grab an edge
+    private val grabSize = 0.06f
+
+    /** Convert bitmap frac → screen pixel */
+    private fun bmpToScreenX(bx: Float) = gameScreenLeft + bx * (gameScreenRight - gameScreenLeft)
+    private fun bmpToScreenY(by: Float) = gameScreenTop + by * (gameScreenBottom - gameScreenTop)
+
+    /** Convert screen pixel → bitmap frac */
+    private fun screenToBmpX(sx: Float): Float {
+        val gw = gameScreenRight - gameScreenLeft
+        return if (gw > 0) ((sx - gameScreenLeft) / gw).coerceIn(0f, 1f) else 0f
+    }
+    private fun screenToBmpY(sy: Float): Float {
+        val gh = gameScreenBottom - gameScreenTop
+        return if (gh > 0) ((sy - gameScreenTop) / gh).coerceIn(0f, 1f) else 0f
+    }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
@@ -57,18 +77,19 @@ class CropFrameView @JvmOverloads constructor(
         val w = width.toFloat()
         val h = height.toFloat()
 
-        val left = cropLeft * w
-        val top = cropTop * h
-        val right = cropRight * w
-        val bottom = cropBottom * h
+        // Convert crop rect from bitmap fracs to screen pixels
+        val left = bmpToScreenX(cropLeft)
+        val top = bmpToScreenY(cropTop)
+        val right = bmpToScreenX(cropRight)
+        val bottom = bmpToScreenY(cropBottom)
 
         // Dim everything outside the crop
         paint.color = Color.argb(140, 0, 0, 0)
         paint.style = Paint.Style.FILL
-        canvas.drawRect(0f, 0f, w, top, paint)           // above
-        canvas.drawRect(0f, bottom, w, h, paint)          // below
-        canvas.drawRect(0f, top, left, bottom, paint)     // left
-        canvas.drawRect(right, top, w, bottom, paint)     // right
+        canvas.drawRect(0f, 0f, w, top, paint)
+        canvas.drawRect(0f, bottom, w, h, paint)
+        canvas.drawRect(0f, top, left, bottom, paint)
+        canvas.drawRect(right, top, w, bottom, paint)
 
         // Crop rectangle border
         paint.color = Color.rgb(0, 255, 136)
@@ -78,7 +99,7 @@ class CropFrameView @JvmOverloads constructor(
 
         // Corner handles
         paint.style = Paint.Style.FILL
-        val hs = 12f
+        val hs = 14f
         canvas.drawRect(left - hs, top - hs, left + hs, top + hs, paint)
         canvas.drawRect(right - hs, top - hs, right + hs, top + hs, paint)
         canvas.drawRect(left - hs, bottom - hs, left + hs, bottom + hs, paint)
@@ -89,21 +110,21 @@ class CropFrameView @JvmOverloads constructor(
         paint.textSize = 32f
         paint.textAlign = Paint.Align.CENTER
         paint.color = Color.rgb(0, 255, 136)
-        val cropW = ((cropRight - cropLeft) * 100).toInt()
-        val cropH = ((cropBottom - cropTop) * 100).toInt()
-        canvas.drawText("GLYPH CROP ${cropW}%×${cropH}%", (left + right) / 2, top - 16, paint)
+        val pctW = ((cropRight - cropLeft) * 100).toInt()
+        val pctH = ((cropBottom - cropTop) * 100).toInt()
+        canvas.drawText("${pctW}% x ${pctH}%", (left + right) / 2, top - 16, paint)
 
-        // DONE button at center of screen
-        val doneLeft = w * 0.35f
-        val doneRight = w * 0.65f
-        val doneTop = h * 0.47f
-        val doneBottom = h * 0.53f
-        paint.color = Color.argb(200, 0, 180, 100)
-        paint.style = Paint.Style.FILL
-        canvas.drawRoundRect(RectF(doneLeft, doneTop, doneRight, doneBottom), 16f, 16f, paint)
+        // DONE button — center of screen
+        val dp = context.resources.displayMetrics.density
+        val btnW = 180 * dp
+        val btnH = 50 * dp
+        val btnLeft = (w - btnW) / 2
+        val btnTop = (h - btnH) / 2
+        paint.color = Color.argb(220, 0, 180, 100)
+        canvas.drawRoundRect(RectF(btnLeft, btnTop, btnLeft + btnW, btnTop + btnH), 16f, 16f, paint)
         paint.color = Color.WHITE
         paint.textSize = 36f
-        canvas.drawText("DONE", (doneLeft + doneRight) / 2, (doneTop + doneBottom) / 2 + 12, paint)
+        canvas.drawText("DONE", w / 2, btnTop + btnH / 2 + 12, paint)
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -111,32 +132,40 @@ class CropFrameView @JvmOverloads constructor(
 
         val w = width.toFloat()
         val h = height.toFloat()
-        val fx = event.x / w  // fraction
-        val fy = event.y / h
+
+        // Touch in bitmap coordinates
+        val bx = screenToBmpX(event.x)
+        val by = screenToBmpY(event.y)
 
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                // Check DONE button hit (center of screen)
-                if (fx >= 0.35f && fx <= 0.65f && fy >= 0.47f && fy <= 0.53f) {
+                // DONE button hit test (center of screen in screen coords)
+                val dp = context.resources.displayMetrics.density
+                val btnW = 180 * dp
+                val btnH = 50 * dp
+                val btnLeft = (w - btnW) / 2
+                val btnTop = (h - btnH) / 2
+                if (event.x >= btnLeft && event.x <= btnLeft + btnW &&
+                    event.y >= btnTop && event.y <= btnTop + btnH) {
                     onDone?.invoke()
                     return true
                 }
 
-                dragStartX = fx
-                dragStartY = fy
+                dragStartBmpX = bx
+                dragStartBmpY = by
                 dragStartCropL = cropLeft
                 dragStartCropT = cropTop
                 dragStartCropR = cropRight
                 dragStartCropB = cropBottom
-                dragMode = classifyHit(fx, fy)
+                dragMode = classifyHit(bx, by)
                 return dragMode != DragMode.NONE
             }
             MotionEvent.ACTION_MOVE -> {
                 if (dragMode == DragMode.NONE) return false
-                val dx = fx - dragStartX
-                val dy = fy - dragStartY
+                val dx = bx - dragStartBmpX
+                val dy = by - dragStartBmpY
                 applyDrag(dx, dy)
-                notifyCropChanged()
+                onCropChanged?.invoke(cropLeft, cropTop, cropRight, cropBottom)
                 invalidate()
                 return true
             }
@@ -148,33 +177,28 @@ class CropFrameView @JvmOverloads constructor(
         return false
     }
 
-    private fun classifyHit(fx: Float, fy: Float): DragMode {
-        val hs = handleSize
-        val nearLeft = Math.abs(fx - cropLeft) < hs
-        val nearRight = Math.abs(fx - cropRight) < hs
-        val nearTop = Math.abs(fy - cropTop) < hs
-        val nearBottom = Math.abs(fy - cropBottom) < hs
+    private fun classifyHit(bx: Float, by: Float): DragMode {
+        val gs = grabSize
+        val nearL = Math.abs(bx - cropLeft) < gs
+        val nearR = Math.abs(bx - cropRight) < gs
+        val nearT = Math.abs(by - cropTop) < gs
+        val nearB = Math.abs(by - cropBottom) < gs
 
-        // Corners first
-        if (nearLeft && nearTop) return DragMode.TL
-        if (nearRight && nearTop) return DragMode.TR
-        if (nearLeft && nearBottom) return DragMode.BL
-        if (nearRight && nearBottom) return DragMode.BR
-
-        // Edges
-        if (nearLeft && fy > cropTop && fy < cropBottom) return DragMode.LEFT
-        if (nearRight && fy > cropTop && fy < cropBottom) return DragMode.RIGHT
-        if (nearTop && fx > cropLeft && fx < cropRight) return DragMode.TOP
-        if (nearBottom && fx > cropLeft && fx < cropRight) return DragMode.BOTTOM
-
-        // Inside = move
-        if (fx > cropLeft && fx < cropRight && fy > cropTop && fy < cropBottom) return DragMode.MOVE
+        if (nearL && nearT) return DragMode.TL
+        if (nearR && nearT) return DragMode.TR
+        if (nearL && nearB) return DragMode.BL
+        if (nearR && nearB) return DragMode.BR
+        if (nearL && by > cropTop && by < cropBottom) return DragMode.LEFT
+        if (nearR && by > cropTop && by < cropBottom) return DragMode.RIGHT
+        if (nearT && bx > cropLeft && bx < cropRight) return DragMode.TOP
+        if (nearB && bx > cropLeft && bx < cropRight) return DragMode.BOTTOM
+        if (bx > cropLeft && bx < cropRight && by > cropTop && by < cropBottom) return DragMode.MOVE
 
         return DragMode.NONE
     }
 
     private fun applyDrag(dx: Float, dy: Float) {
-        val minSize = 0.03f // minimum crop size (small enough for the face sprite)
+        val minSize = 0.03f
 
         when (dragMode) {
             DragMode.MOVE -> {
@@ -185,18 +209,10 @@ class CropFrameView @JvmOverloads constructor(
                 cropRight = cropLeft + cw
                 cropBottom = cropTop + ch
             }
-            DragMode.LEFT -> {
-                cropLeft = (dragStartCropL + dx).coerceIn(0f, cropRight - minSize)
-            }
-            DragMode.RIGHT -> {
-                cropRight = (dragStartCropR + dx).coerceIn(cropLeft + minSize, 1f)
-            }
-            DragMode.TOP -> {
-                cropTop = (dragStartCropT + dy).coerceIn(0f, cropBottom - minSize)
-            }
-            DragMode.BOTTOM -> {
-                cropBottom = (dragStartCropB + dy).coerceIn(cropTop + minSize, 1f)
-            }
+            DragMode.LEFT -> cropLeft = (dragStartCropL + dx).coerceIn(0f, cropRight - minSize)
+            DragMode.RIGHT -> cropRight = (dragStartCropR + dx).coerceIn(cropLeft + minSize, 1f)
+            DragMode.TOP -> cropTop = (dragStartCropT + dy).coerceIn(0f, cropBottom - minSize)
+            DragMode.BOTTOM -> cropBottom = (dragStartCropB + dy).coerceIn(cropTop + minSize, 1f)
             DragMode.TL -> {
                 cropLeft = (dragStartCropL + dx).coerceIn(0f, cropRight - minSize)
                 cropTop = (dragStartCropT + dy).coerceIn(0f, cropBottom - minSize)
@@ -215,9 +231,5 @@ class CropFrameView @JvmOverloads constructor(
             }
             DragMode.NONE -> {}
         }
-    }
-
-    private fun notifyCropChanged() {
-        onCropChanged?.invoke(cropLeft, cropTop, cropRight, cropBottom)
     }
 }

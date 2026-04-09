@@ -126,29 +126,30 @@ class DoonActivity : AppCompatActivity() {
         return rotatedGlyphFrame
     }
 
-    // The Doom frame (320x200) is displayed FIT_CENTER in the screen.
-    // These track where the game image actually sits in screen-fraction space.
-    private var gameRectLeft = 0f
-    private var gameRectTop = 0f
-    private var gameRectRight = 1f
-    private var gameRectBottom = 1f
-    private var gameRectComputed = false
 
-    /** Convert screen-fraction coords to bitmap-fraction coords */
-    private fun screenToBitmap(screenFrac: Float, axis: Char): Float {
-        return when (axis) {
-            'x' -> ((screenFrac - gameRectLeft) / (gameRectRight - gameRectLeft)).coerceIn(0f, 1f)
-            'y' -> ((screenFrac - gameRectTop) / (gameRectBottom - gameRectTop)).coerceIn(0f, 1f)
-            else -> screenFrac
-        }
-    }
+    /** Update the crop frame's game rect so it knows where the image is on screen */
+    private fun updateCropFrameGameRect() {
+        val viewW = rootLayout.width.toFloat()
+        val viewH = rootLayout.height.toFloat()
+        if (viewW == 0f || viewH == 0f) return
 
-    /** Convert bitmap-fraction coords to screen-fraction coords */
-    private fun bitmapToScreen(bitmapFrac: Float, axis: Char): Float {
-        return when (axis) {
-            'x' -> gameRectLeft + bitmapFrac * (gameRectRight - gameRectLeft)
-            'y' -> gameRectTop + bitmapFrac * (gameRectBottom - gameRectTop)
-            else -> bitmapFrac
+        val bmpAspect = 320f / 200f
+        val viewAspect = viewW / viewH
+
+        if (viewAspect > bmpAspect) {
+            val gameW = viewH * bmpAspect
+            val pad = (viewW - gameW) / 2f
+            cropFrame.gameScreenLeft = pad
+            cropFrame.gameScreenTop = 0f
+            cropFrame.gameScreenRight = viewW - pad
+            cropFrame.gameScreenBottom = viewH
+        } else {
+            val gameH = viewW / bmpAspect
+            val pad = (viewH - gameH) / 2f
+            cropFrame.gameScreenLeft = 0f
+            cropFrame.gameScreenTop = pad
+            cropFrame.gameScreenRight = viewW
+            cropFrame.gameScreenBottom = viewH - pad
         }
     }
 
@@ -176,33 +177,6 @@ class DoonActivity : AppCompatActivity() {
             .apply()
     }
 
-    private fun computeGameRect() {
-        val viewW = rootLayout.width.toFloat()
-        val viewH = rootLayout.height.toFloat()
-        if (viewW == 0f || viewH == 0f) return
-
-        val bmpAspect = 320f / 200f  // Doom framebuffer aspect
-        val viewAspect = viewW / viewH
-
-        if (viewAspect > bmpAspect) {
-            // View is wider than game — letterbox left/right
-            val gameW = viewH * bmpAspect
-            val pad = (viewW - gameW) / 2f
-            gameRectLeft = pad / viewW
-            gameRectRight = 1f - pad / viewW
-            gameRectTop = 0f
-            gameRectBottom = 1f
-        } else {
-            // View is taller than game — letterbox top/bottom
-            val gameH = viewW / bmpAspect
-            val pad = (viewH - gameH) / 2f
-            gameRectLeft = 0f
-            gameRectRight = 1f
-            gameRectTop = pad / viewH
-            gameRectBottom = 1f - pad / viewH
-        }
-        gameRectComputed = true
-    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -224,10 +198,6 @@ class DoonActivity : AppCompatActivity() {
         buildUI()
         setContentView(rootLayout)
 
-        // Compute game rect after layout is ready
-        rootLayout.viewTreeObserver.addOnGlobalLayoutListener {
-            if (!gameRectComputed) computeGameRect()
-        }
 
         glyph = GlyphController(applicationContext)
         gyro = GyroController(this)
@@ -333,13 +303,14 @@ class DoonActivity : AppCompatActivity() {
         }
         rootLayout.addView(blindControls)
 
-        // Glyph preview — top right
+        // Glyph preview — top right, on top of everything
+        val dp = resources.displayMetrics.density
         glyphPreview = ImageView(this).apply {
             scaleType = ImageView.ScaleType.FIT_CENTER
-            setBackgroundColor(0xFF111111.toInt())
+            setBackgroundColor(0xAA111111.toInt())
             layoutParams = FrameLayout.LayoutParams(
-                (60 * resources.displayMetrics.density).toInt(),
-                (60 * resources.displayMetrics.density).toInt()
+                (80 * dp).toInt(),
+                (80 * dp).toInt()
             ).apply {
                 gravity = android.view.Gravity.TOP or android.view.Gravity.END
             }
@@ -424,7 +395,6 @@ class DoonActivity : AppCompatActivity() {
                     ActivityInfo.SCREEN_ORIENTATION_FULL_USER
                 }
             }
-            gameRectComputed = false
             haptic.menuClick()
             return
         }
@@ -438,36 +408,32 @@ class DoonActivity : AppCompatActivity() {
 
         // Toggle crop frame visibility
         if (name == "CROP" && pressed) {
-            if (!gameRectComputed) computeGameRect()
-
             val showingCrop = !cropFrame.isVisible
             cropFrame.isVisible = showingCrop
             if (showingCrop) {
+                // Tell crop frame where the game image sits on screen
+                updateCropFrameGameRect()
+
                 if (glyphMode == GlyphMode.FACE) {
-                    // Show current face crop in screen coords
-                    cropFrame.cropLeft = bitmapToScreen(faceCropLeft, 'x')
-                    cropFrame.cropTop = bitmapToScreen(faceCropTop, 'y')
-                    cropFrame.cropRight = bitmapToScreen(faceCropRight, 'x')
-                    cropFrame.cropBottom = bitmapToScreen(faceCropBottom, 'y')
+                    cropFrame.cropLeft = faceCropLeft
+                    cropFrame.cropTop = faceCropTop
+                    cropFrame.cropRight = faceCropRight
+                    cropFrame.cropBottom = faceCropBottom
                     cropFrame.onCropChanged = { l, t, r, b ->
-                        faceCropLeft = screenToBitmap(l, 'x')
-                        faceCropTop = screenToBitmap(t, 'y')
-                        faceCropRight = screenToBitmap(r, 'x')
-                        faceCropBottom = screenToBitmap(b, 'y')
+                        faceCropLeft = l; faceCropTop = t
+                        faceCropRight = r; faceCropBottom = b
                     }
                 } else {
-                    // Show current viewport crop in screen coords
-                    cropFrame.cropLeft = bitmapToScreen(matrixRenderer.cropFracLeft, 'x')
-                    cropFrame.cropTop = bitmapToScreen(matrixRenderer.cropFracTop, 'y')
-                    cropFrame.cropRight = bitmapToScreen(matrixRenderer.cropFracRight, 'x')
-                    cropFrame.cropBottom = bitmapToScreen(matrixRenderer.cropFracBottom, 'y')
+                    cropFrame.cropLeft = matrixRenderer.cropFracLeft
+                    cropFrame.cropTop = matrixRenderer.cropFracTop
+                    cropFrame.cropRight = matrixRenderer.cropFracRight
+                    cropFrame.cropBottom = matrixRenderer.cropFracBottom
                     cropFrame.onCropChanged = { l, t, r, b ->
-                        matrixRenderer.cropFracLeft = screenToBitmap(l, 'x')
-                        matrixRenderer.cropFracTop = screenToBitmap(t, 'y')
-                        matrixRenderer.cropFracRight = screenToBitmap(r, 'x')
-                        matrixRenderer.cropFracBottom = screenToBitmap(b, 'y')
+                        matrixRenderer.cropFracLeft = l; matrixRenderer.cropFracTop = t
+                        matrixRenderer.cropFracRight = r; matrixRenderer.cropFracBottom = b
                     }
                 }
+                cropFrame.invalidate()
             }
             controls.visibility = if (showingCrop) View.GONE else View.VISIBLE
             haptic.menuClick()
@@ -536,10 +502,7 @@ class DoonActivity : AppCompatActivity() {
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)
-        gameRectComputed = false
         rootLayout.post {
-            computeGameRect()
-            // Force controls to re-layout for new orientation
             controls.requestLayout()
             controls.invalidate()
         }
