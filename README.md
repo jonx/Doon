@@ -6,7 +6,12 @@ Doon runs the real Doom engine on your phone and sends the picture to the LED
 matrix on the back. Play on the screen with your status on the Glyph, or turn
 the phone over and play on the LEDs alone.
 
-![Doon running in FACE mode](docs/screenshot.png)
+![The phone screen next to a simulation of the Glyph Matrix](docs/demo.gif)
+
+The matrix on the right is a simulation: it draws, LED by LED, the frames the
+app sends to the Glyph while the built-in demo plays. It is not a photo of a
+phone. The same recording as a video, for both matrix sizes, is attached to
+each [release](https://github.com/jonx/Doon/releases).
 
 ## Supported phones
 
@@ -59,6 +64,24 @@ In FULLGLYPH you hold the phone with its back towards you. The screen is split
 into large zones you find by feel: fire, use, weapon, menu. You walk and turn by
 tilting the phone. **EXIT GLYPH** at the top returns to the normal view.
 
+| FACE: the player's face | The same frame on the 25x25 matrix (simulated) | A frame on the 13x13 matrix (simulated) |
+|---|---|---|
+| ![FACE mode](docs/screen-face.png) | ![Face on the matrix](docs/glyph-face.png) | ![13x13 matrix](docs/glyph-13.gif) |
+
+Honest expectations: 25 LEDs across is very little. Faces, doors, corridors and
+muzzle flashes read well; a wall of textures seen up close is a field of dots.
+On 13x13 you get light, movement and large shapes, not detail.
+
+## Screenshots
+
+| MAP mode | CROP: choose what goes to the matrix |
+|---|---|
+| ![MAP mode](docs/screen-map.png) | ![Crop](docs/screen-crop.png) |
+
+| OPTS: rendering settings, with the live preview below the panel |
+|---|
+| ![Settings](docs/screen-settings.png) |
+
 ## Controls
 
 - **Direction pad** (left): walk forward and backward, turn left and right
@@ -82,11 +105,11 @@ brightness value per LED:
 - optional edge sharpening
 - rotation to follow the orientation of the phone
 
+The default crop is the central square of the 3D view, which fills the matrix.
 On the 13x13 matrix there are too few LEDs for dithering to help, so it is off
-by default there. Edge sharpening and a stronger contrast are on, and the
-default crop is the central square of the 3D view. All of this can be changed
-under **OPTS**, where **LED Power** also sets the overall brightness of the
-matrix.
+by default there, with edge sharpening and a stronger contrast instead. All of
+this can be changed under **OPTS**, where **LED Power** also sets the overall
+brightness of the matrix.
 
 ## Build from source
 

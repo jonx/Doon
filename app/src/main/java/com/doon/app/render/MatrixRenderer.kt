@@ -56,11 +56,10 @@ class MatrixRenderer(private val OUT: Int = 25) {
     var cropFracRight: Float = defaultCropRight
     var cropFracBottom: Float = DEFAULT_CROP_BOTTOM
 
-    // Default crop. The status bar is always cut. On 25x25 the whole width is kept
-    // (letterboxed); on 13x13 a letterboxed frame would be 13x6, so the default is the
-    // central square of the 3D view, which fills every LED.
-    val defaultCropLeft: Float get() = if (compact) 0.25f else 0f
-    val defaultCropRight: Float get() = if (compact) 0.75f else 1f
+    // Default crop: the central square of the 3D view, with the status bar cut.
+    // The matrix is square (and round at the corners), so a square fills it.
+    val defaultCropLeft: Float get() = 0.25f
+    val defaultCropRight: Float get() = 0.75f
 
     fun render(source: Bitmap): IntArray {
         val sw = source.width

@@ -337,6 +337,19 @@ class DoonActivity : AppCompatActivity() {
         }
         rootLayout.addView(glyphPreview)
 
+        // While the settings panel is open the preview moves below it, so that the
+        // effect of each setting stays visible and no label is covered.
+        rootLayout.viewTreeObserver.addOnGlobalLayoutListener {
+            val lp = glyphPreview.layoutParams as FrameLayout.LayoutParams
+            val vertical = if (renderSettings.visibility == View.VISIBLE)
+                android.view.Gravity.BOTTOM else android.view.Gravity.TOP
+            val wanted = vertical or android.view.Gravity.START
+            if (lp.gravity != wanted) {
+                lp.gravity = wanted
+                glyphPreview.layoutParams = lp
+            }
+        }
+
         // Status text — only shown during loading, hidden during gameplay
         statusText = TextView(this).apply {
             textSize = 22f
@@ -371,7 +384,7 @@ class DoonActivity : AppCompatActivity() {
             (statusText.layoutParams as FrameLayout.LayoutParams).setMargins(left, 0, right, bottom)
             // Below the toolbar row, so it never covers the GLYPH button.
             (glyphPreview.layoutParams as FrameLayout.LayoutParams)
-                .setMargins(left, top + (56 * dp).toInt(), 0, 0)
+                .setMargins(left, top + (56 * dp).toInt(), 0, bottom)
 
             statusText.requestLayout()
             glyphPreview.requestLayout()
