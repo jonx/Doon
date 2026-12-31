@@ -8,8 +8,13 @@ the phone over and play on the LEDs alone.
 
 ![The phone screen next to a simulation of the Glyph Matrix](docs/demo.gif)
 
+The recording starts in FACE mode: while you play on the screen, whoever is in
+front of you sees your marine's face react on the back of the phone. It then
+switches to MAP mode, which sends the game itself to the matrix, and opens the
+automap.
+
 The matrix on the right is a simulation: it draws, LED by LED, the frames the
-app sends to the Glyph while the built-in demo plays. It is not a photo of a
+app sends to the Glyph during a real play session. It is not a photo of a
 phone. The same recording as a video, for both matrix sizes, is attached to
 each [release](https://github.com/jonx/Doon/releases).
 
