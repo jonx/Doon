@@ -58,7 +58,7 @@ class ControlOverlay @JvmOverloads constructor(
             for (name in btnNames) {
                 val btn = Button(context).apply {
                     text = name
-                    textSize = 13f
+                    textSize = 11f
                     isAllCaps = false
                     setPadding(
                         (4 * dp).toInt(), (6 * dp).toInt(),

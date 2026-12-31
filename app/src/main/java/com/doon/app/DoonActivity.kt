@@ -371,7 +371,7 @@ class DoonActivity : AppCompatActivity() {
             (statusText.layoutParams as FrameLayout.LayoutParams).setMargins(left, 0, right, bottom)
             // Below the toolbar row, so it never covers the GLYPH button.
             (glyphPreview.layoutParams as FrameLayout.LayoutParams)
-                .setMargins(left, top + (40 * dp).toInt(), 0, 0)
+                .setMargins(left, top + (56 * dp).toInt(), 0, 0)
 
             statusText.requestLayout()
             glyphPreview.requestLayout()
