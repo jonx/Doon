@@ -35,7 +35,19 @@ class RenderSettingsView @JvmOverloads constructor(
         Setting.Toggle("Invert", "invert", false),
         Setting.Toggle("Adaptive Bright", "adaptive", false),
         Setting.Slider("Brightness", "brightness_val", -40f, -100f, 50f, "%.0f"),
+        Setting.Slider("LED Power %", "led_val", 100f, 5f, 100f, "%.0f"),
     )
+
+    /** Set a row's starting state without firing the change callbacks. */
+    fun setToggle(key: String, enabled: Boolean) {
+        (settings.firstOrNull { it.key == key } as? Setting.Toggle)?.enabled = enabled
+        invalidate()
+    }
+
+    fun setSlider(key: String, value: Float) {
+        (settings.firstOrNull { it.key == key } as? Setting.Slider)?.let { it.value = value.coerceIn(it.min, it.max) }
+        invalidate()
+    }
 
     var onToggleChanged: ((key: String, enabled: Boolean) -> Unit)? = null
     var onSliderChanged: ((key: String, value: Float) -> Unit)? = null

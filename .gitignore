@@ -12,3 +12,6 @@ local.properties
 app/libs/*.aar
 app/src/main/assets/*.wad
 .claude/
+keystore.properties
+*.keystore
+*.jks

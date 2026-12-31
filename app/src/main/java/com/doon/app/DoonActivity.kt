@@ -34,17 +34,29 @@ class DoonActivity : AppCompatActivity() {
         private const val TAG = "DoonActivity"
         private const val TARGET_FPS = 35
         private const val FRAME_TIME_MS = 1000L / TARGET_FPS
+
+        // The face in the status bar, as fractions of the 320x200 frame.
+        private const val FACE_LEFT = 0.45f
+        private const val FACE_TOP = 0.845f
+        private const val FACE_RIGHT = 0.55f
+        private const val FACE_BOTTOM = 0.995f
     }
 
     private val doom = DoomEngine()
 
     private lateinit var glyph: GlyphController
-    private val matrixRenderer = MatrixRenderer()
-    private val faceMatrixRenderer = MatrixRenderer().apply {
-        // Face renderer: no crop (handled manually), high contrast for the small sprite
-        cropFracLeft = 0f; cropFracTop = 0f; cropFracRight = 1f; cropFracBottom = 1f
+
+    // 25 on Phone (3), 13 on Phone (4a) Pro. Without a matrix the preview stays at 25.
+    private val matrixSize = GlyphController.detectMatrixSize().let { if (it == 0) 25 else it }
+    private val frameLength = matrixSize * matrixSize
+    private val matrixRenderer = MatrixRenderer(matrixSize)
+    private val faceMatrixRenderer = MatrixRenderer(matrixSize).apply {
+        // Face renderer: high contrast for the small sprite, never dithered or sharpened.
+        // Its crop is set from the face rectangle on every frame.
         contrastBoost = 2.2f
         gammaCorrection = 0.5f
+        enableDithering = false
+        enableEdgeSharpen = false
     }
 
     private lateinit var gyro: GyroController
@@ -65,23 +77,20 @@ class DoonActivity : AppCompatActivity() {
     // Face capture: region of the Doom framebuffer to grab for FACE mode
     // Default: Doom status bar face location (roughly centered at x=143, y=169, ~33x31 px)
     // These are fractions of the 320x200 framebuffer
-    var faceCropLeft = 0.40f    // ~128/320
-    var faceCropTop = 0.82f     // ~164/200
-    var faceCropRight = 0.52f   // ~166/320
-    var faceCropBottom = 0.98f  // ~196/200
+    var faceCropLeft = FACE_LEFT
+    var faceCropTop = FACE_TOP
+    var faceCropRight = FACE_RIGHT
+    var faceCropBottom = FACE_BOTTOM
     private var gameJob: Job? = null
     private var running = false
-    private var frameCount = 0
-    private var lastFpsTime = 0L
-    private var currentFps = 0
 
     private val heldKeys = mutableSetOf<Int>()
     private var isFiring = false
     private var currentWeapon = 0  // cycles 0-6 → KEY_1..KEY_7
 
     private var glyphPreviewBitmap: Bitmap? = null
-    private val glyphPreviewPixels = IntArray(GlyphController.FRAME_LENGTH)
-    private val rotatedGlyphFrame = IntArray(GlyphController.FRAME_LENGTH)
+    private val glyphPreviewPixels = IntArray(frameLength)
+    private val rotatedGlyphFrame = IntArray(frameLength)
 
     /**
      * Get the current device rotation in 90° steps.
@@ -98,7 +107,7 @@ class DoonActivity : AppCompatActivity() {
     }
 
     /**
-     * Rotate a 25x25 frame to counter the device rotation so the glyph
+     * Rotate a matrix frame to counter the device rotation so the glyph
      * image stays upright on the back regardless of phone orientation.
      *
      * ROTATION_0 (portrait): no rotation needed
@@ -111,7 +120,7 @@ class DoonActivity : AppCompatActivity() {
         // Surface.ROTATION_0=0, _1=1, _2=2, _3=3
         if (rot == 0) return src
 
-        val s = GlyphController.MATRIX_SIZE
+        val s = matrixSize
         for (y in 0 until s) {
             for (x in 0 until s) {
                 val srcIdx = when (rot) {
@@ -154,14 +163,14 @@ class DoonActivity : AppCompatActivity() {
     }
 
     private fun loadCropPrefs() {
-        matrixRenderer.cropFracLeft = prefs.getFloat("crop_left", 0f)
+        matrixRenderer.cropFracLeft = prefs.getFloat("crop_left", matrixRenderer.defaultCropLeft)
         matrixRenderer.cropFracTop = prefs.getFloat("crop_top", 0f)
-        matrixRenderer.cropFracRight = prefs.getFloat("crop_right", 1f)
-        matrixRenderer.cropFracBottom = prefs.getFloat("crop_bottom", 0.80f)
-        faceCropLeft = prefs.getFloat("face_left", 0.40f)
-        faceCropTop = prefs.getFloat("face_top", 0.82f)
-        faceCropRight = prefs.getFloat("face_right", 0.52f)
-        faceCropBottom = prefs.getFloat("face_bottom", 0.98f)
+        matrixRenderer.cropFracRight = prefs.getFloat("crop_right", matrixRenderer.defaultCropRight)
+        matrixRenderer.cropFracBottom = prefs.getFloat("crop_bottom", MatrixRenderer.DEFAULT_CROP_BOTTOM)
+        faceCropLeft = prefs.getFloat("face_left", FACE_LEFT)
+        faceCropTop = prefs.getFloat("face_top", FACE_TOP)
+        faceCropRight = prefs.getFloat("face_right", FACE_RIGHT)
+        faceCropBottom = prefs.getFloat("face_bottom", FACE_BOTTOM)
     }
 
     private fun saveCropPrefs() {
@@ -195,28 +204,28 @@ class DoonActivity : AppCompatActivity() {
         prefs = getSharedPreferences("doon", MODE_PRIVATE)
         loadCropPrefs()
 
-        buildUI()
-        setContentView(rootLayout)
-
-
         glyph = GlyphController(applicationContext)
+        glyph.brightness = prefs.getFloat("led_power", 1f)
         gyro = GyroController(this)
         haptic = HapticController(this)
 
-        glyphPreviewBitmap = Bitmap.createBitmap(
-            GlyphController.MATRIX_SIZE, GlyphController.MATRIX_SIZE,
-            Bitmap.Config.ARGB_8888
-        )
+        glyphPreviewBitmap = Bitmap.createBitmap(matrixSize, matrixSize, Bitmap.Config.ARGB_8888)
 
-        CoroutineScope(Dispatchers.IO).launch {
-            val ok = doom.init(this@DoonActivity)
-            if (ok) {
-                withContext(Dispatchers.Main) { statusText.text = "DOOM READY" }
-                glyph.init {
-                    runOnUiThread { startGameLoop() }
+        buildUI()
+        setContentView(rootLayout)
+
+        // The matrix is optional: the game starts whether or not the Glyph service answers.
+        glyph.init()
+
+        lifecycleScope.launch(Dispatchers.IO) {
+            val ok = doom.init(applicationContext)
+            withContext(Dispatchers.Main) {
+                if (ok) {
+                    statusText.visibility = View.GONE
+                    if (resumed) startGameLoop()
+                } else {
+                    statusText.text = "DOOM INIT FAILED"
                 }
-            } else {
-                withContext(Dispatchers.Main) { statusText.text = "DOOM INIT FAILED" }
             }
         }
     }
@@ -246,7 +255,6 @@ class DoonActivity : AppCompatActivity() {
             onButton = { name, pressed -> handleButton(name, pressed) }
         }
         rootLayout.addView(controls)
-        controls.startCollectingEvents(lifecycleScope)
 
         // Crop frame overlay — drag to select what region goes to glyph
         cropFrame = CropFrameView(this).apply {
@@ -286,8 +294,19 @@ class DoonActivity : AppCompatActivity() {
                     "dither_val" -> matrixRenderer.ditherStrength = value
                     "gamma_val" -> matrixRenderer.gammaCorrection = value
                     "brightness_val" -> matrixRenderer.brightnessOffset = value
+                    "led_val" -> {
+                        glyph.brightness = value / 100f
+                        prefs.edit().putFloat("led_power", glyph.brightness).apply()
+                    }
                 }
             }
+            // The panel starts from what the renderer uses on this matrix size.
+            setToggle("contrast", matrixRenderer.enableContrast)
+            setToggle("dithering", matrixRenderer.enableDithering)
+            setToggle("gamma", matrixRenderer.enableGamma)
+            setToggle("sharpen", matrixRenderer.enableEdgeSharpen)
+            setSlider("contrast_val", matrixRenderer.contrastBoost)
+            setSlider("led_val", glyph.brightness * 100f)
         }
         rootLayout.addView(renderSettings)
 
@@ -303,7 +322,7 @@ class DoonActivity : AppCompatActivity() {
         }
         rootLayout.addView(blindControls)
 
-        // Glyph preview — top right, on top of everything
+        // Glyph preview — top left under the toolbar, clear of the buttons in both orientations
         val dp = resources.displayMetrics.density
         glyphPreview = ImageView(this).apply {
             scaleType = ImageView.ScaleType.FIT_CENTER
@@ -312,13 +331,13 @@ class DoonActivity : AppCompatActivity() {
                 (80 * dp).toInt(),
                 (80 * dp).toInt()
             ).apply {
-                gravity = android.view.Gravity.TOP or android.view.Gravity.END
+                gravity = android.view.Gravity.TOP or android.view.Gravity.START
             }
             visibility = View.GONE
         }
         rootLayout.addView(glyphPreview)
 
-        // Status bar — inset-aware
+        // Status text — only shown during loading, hidden during gameplay
         statusText = TextView(this).apply {
             textSize = 22f
             setTextColor(0xFFFF4444.toInt())
@@ -350,7 +369,9 @@ class DoonActivity : AppCompatActivity() {
             val right = maxOf(cutout?.right ?: 0, bars?.right ?: 0) + pad
 
             (statusText.layoutParams as FrameLayout.LayoutParams).setMargins(left, 0, right, bottom)
-            (glyphPreview.layoutParams as FrameLayout.LayoutParams).setMargins(0, top, right, 0)
+            // Below the toolbar row, so it never covers the GLYPH button.
+            (glyphPreview.layoutParams as FrameLayout.LayoutParams)
+                .setMargins(left, top + (40 * dp).toInt(), 0, 0)
 
             statusText.requestLayout()
             glyphPreview.requestLayout()
@@ -508,17 +529,31 @@ class DoonActivity : AppCompatActivity() {
         }
     }
 
+    private var resumed = false
+
     override fun onResume() {
         super.onResume()
+        resumed = true
         gyro.start()
-        if (doom.isInitialized() && glyph.isConnected()) startGameLoop()
+        doom.resumeAudio()
+        if (doom.isInitialized()) startGameLoop()
     }
 
     override fun onPause() {
         super.onPause()
+        resumed = false
         stopGameLoop()
+        releaseHeldKeys()
+        doom.pauseAudio()
         gyro.stop()
         glyph.clear()
+    }
+
+    /** A key held when the app goes to the background would stay down in the engine. */
+    private fun releaseHeldKeys() {
+        for (key in heldKeys.toList()) doom.keyUp(key)
+        heldKeys.clear()
+        isFiring = false
     }
 
     override fun onDestroy() {
@@ -532,8 +567,6 @@ class DoonActivity : AppCompatActivity() {
     private fun startGameLoop() {
         if (running) return
         running = true
-        lastFpsTime = System.currentTimeMillis()
-        frameCount = 0
 
         gameJob = CoroutineScope(Dispatchers.Default).launch {
             while (running && isActive) {
@@ -566,20 +599,26 @@ class DoonActivity : AppCompatActivity() {
                     }
 
                     val frame = doom.tick()
-                    val state = doom.getGameState()
+                    if (doom.stopped) {
+                        // Doom quit (menu) or failed. Its C state is per process, so the
+                        // app closes and the process ends: the next launch starts clean.
+                        withContext(Dispatchers.Main) {
+                            glyph.shutdown()
+                            finishAndRemoveTask()
+                        }
+                        android.os.Process.killProcess(android.os.Process.myPid())
+                        return@launch
+                    }
 
                     val glyphFrame: IntArray? = when (glyphMode) {
                         GlyphMode.OFF -> null
                         GlyphMode.FACE -> {
                             // Crop the actual face sprite from the Doom framebuffer
-                            val fw = frame.width
-                            val fh = frame.height
-                            val fl = (fw * faceCropLeft).toInt().coerceIn(0, fw - 1)
-                            val ft = (fh * faceCropTop).toInt().coerceIn(0, fh - 1)
-                            val fr = (fw * faceCropRight).toInt().coerceIn(fl + 1, fw)
-                            val fb = (fh * faceCropBottom).toInt().coerceIn(ft + 1, fh)
-                            val faceBitmap = Bitmap.createBitmap(frame, fl, ft, fr - fl, fb - ft)
-                            faceMatrixRenderer.render(faceBitmap)
+                            faceMatrixRenderer.cropFracLeft = faceCropLeft
+                            faceMatrixRenderer.cropFracTop = faceCropTop
+                            faceMatrixRenderer.cropFracRight = faceCropRight
+                            faceMatrixRenderer.cropFracBottom = faceCropBottom
+                            faceMatrixRenderer.render(frame)
                         }
                         GlyphMode.MAP -> matrixRenderer.render(frame)
                         GlyphMode.FULLGLYPH -> matrixRenderer.render(frame)
@@ -595,7 +634,6 @@ class DoonActivity : AppCompatActivity() {
                             gameView.invalidate()
                         }
                         if (glyphFrame != null) updateGlyphPreview(glyphFrame)
-                        updateStatus(state)
                     }
                 } catch (e: Exception) {
                     Log.e(TAG, "Frame error", e)
@@ -620,21 +658,11 @@ class DoonActivity : AppCompatActivity() {
             val v = frame[i]
             glyphPreviewPixels[i] = (0xFF shl 24) or (v shl 16) or (v shl 8) or v
         }
-        bmp.setPixels(glyphPreviewPixels, 0, GlyphController.MATRIX_SIZE, 0, 0,
-            GlyphController.MATRIX_SIZE, GlyphController.MATRIX_SIZE)
+        bmp.setPixels(glyphPreviewPixels, 0, matrixSize, 0, 0, matrixSize, matrixSize)
         glyphPreview.setImageBitmap(bmp)
+        // One LED is one hard-edged square, as on the matrix: no smoothing.
+        glyphPreview.drawable?.isFilterBitmap = false
         glyphPreview.invalidate()
     }
 
-    private fun updateStatus(state: DoomEngine.GameState) {
-        frameCount++
-        val now = System.currentTimeMillis()
-        if (now - lastFpsTime >= 1000) {
-            currentFps = (frameCount * 1000f / (now - lastFpsTime)).toInt()
-            frameCount = 0
-            lastFpsTime = now
-        }
-        statusText.text = "HP:${state.health}  ARM:${state.armor}  AMMO:${state.ammo}  " +
-            "E${state.episode}M${state.map}  ${currentFps}FPS"
-    }
 }

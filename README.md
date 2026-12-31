@@ -1,106 +1,164 @@
 # Doon
 
-**Doom on the Nothing Phone (3) Glyph Matrix.**
+**Doom on the Glyph Matrix of the Nothing Phone (3) and Phone (4a) Pro.**
 
-Play Doom on the 25x25 LED grid on the back of your Nothing Phone (3). The game renders on the rear Glyph Matrix while you control it from the front touchscreen — or just play normally on the phone screen with the Glyph showing your status.
+Doon runs the real Doom engine on your phone and sends the picture to the LED
+matrix on the back. Play on the screen with your status on the Glyph, or turn
+the phone over and play on the LEDs alone.
 
-## Glyph Modes
+![Doon running in FACE mode](docs/screenshot.png)
 
-| Mode | Phone Screen | Glyph Matrix (back) |
-|------|-------------|---------------------|
-| **OFF** | Doom gameplay | Nothing |
-| **FACE** | Doom gameplay | Player face sprite from the status bar |
-| **MAP** | Doom gameplay | Game viewport cropped to your selection |
-| **FULLGLYPH** | Virtual controls only | Full Doom rendered to 25x25 LEDs |
+## Supported phones
 
-Tap the **GLYPH** button to cycle through modes. Use **CROP** to select exactly which part of the game frame goes to the matrix.
+| Phone | Matrix | Status |
+|-------|--------|--------|
+| Nothing Phone (3) | 25x25 | Developed and played on this phone |
+| Nothing Phone (4a) Pro | 13x13 | Implemented from the SDK documentation, not yet tested on hardware |
+| Any other arm64 phone, Android 14+ | none | The game runs on the screen, with an on-screen preview of the matrix |
+
+If you own a Phone (4a) Pro, a report in the
+[issues](https://github.com/jonx/Doon/issues) on what the matrix shows is
+welcome.
+
+## Install
+
+1. Download `doon-<version>.apk` from the
+   [releases page](https://github.com/jonx/Doon/releases).
+2. Open it on the phone and allow the installation from your browser or file
+   manager when Android asks.
+
+The APK is not on Google Play, so Android shows its usual warning for apps
+installed from a file. Each release lists the SHA-256 of the APK and a link to
+its antivirus report, so you can check that the file you downloaded is the one
+that was scanned:
+
+```bash
+shasum -a 256 doon-<version>.apk
+```
+
+### What the app can access
+
+Doon asks for two permissions: vibration, and Nothing's permission to drive the
+Glyph Matrix. It has no network permission, so it cannot send or receive
+anything. It reads the gyroscope to turn the player. It does not ask for
+storage, location, contacts, camera or microphone.
+
+## Glyph modes
+
+Tap **GLYPH** to cycle through the modes. The square in the top left corner of
+the screen previews what the matrix shows.
+
+| Mode | Phone screen | Glyph Matrix |
+|------|--------------|--------------|
+| **OFF** | The game | Nothing |
+| **FACE** | The game | The player's face from the status bar |
+| **MAP** | The game | The part of the picture you selected with CROP |
+| **FULLGLYPH** | Large touch zones only | The game |
+
+In FULLGLYPH you hold the phone with its back towards you. The screen is split
+into large zones you find by feel: fire, use, weapon, menu. You walk and turn by
+tilting the phone. **EXIT GLYPH** at the top returns to the normal view.
 
 ## Controls
 
-- **D-pad** (left): Move forward/backward, turn left/right
-- **FIRE / USE / WPN** (right): Shoot, open doors, switch weapons
-- **JUMP**: Run (classic Doom has no jump)
-- **DUCK**: Toggle automap (classic Doom has no duck)
-- **Gyroscope**: Turn left/right by rotating the phone
-- **ESC**: Open Doom menu
-- **OPTS**: Render settings (contrast, dithering, gamma, etc.)
-- **CROP**: Drag a rectangle to select what region goes to the Glyph
-- **ROTATE**: Cycle screen orientation
+- **Direction pad** (left): walk forward and backward, turn left and right
+- **FIRE**, **USE**, **WPN**: shoot, open doors, next weapon
+- **RUN**: hold to run
+- **MAP**: toggle the automap
+- **Gyroscope**: rotate the phone to turn
+- **ESC**: the Doom menu
+- **OPTS**: rendering settings for the matrix
+- **CROP**: drag a rectangle over the part of the picture sent to the matrix
+- **ROTATE**: change the screen orientation
 
-## Glyph Rendering
+## Matrix rendering
 
-The 320x200 Doom framebuffer is converted to 25x25 brightness values (0-255) using:
+The engine draws a 320x200 picture. `MatrixRenderer` reduces it to one
+brightness value per LED:
 
-- Luminance conversion with configurable contrast and gamma
-- Bayer 4x4 ordered dithering for sub-level detail
-- Aspect-ratio-preserving downscale (no stretching)
-- Automatic rotation to match device orientation
-- Viewport cropping (saved between sessions)
+- crop to the selected region, keeping the aspect ratio
+- luminance with adjustable contrast, gamma and brightness
+- ordered dithering (Bayer 4x4), so that 25 LEDs across suggest more shades
+- optional edge sharpening
+- rotation to follow the orientation of the phone
 
-## Building
+On the 13x13 matrix there are too few LEDs for dithering to help, so it is off
+by default there. Edge sharpening and a stronger contrast are on, and the
+default crop is the central square of the 3D view. All of this can be changed
+under **OPTS**, where **LED Power** also sets the overall brightness of the
+matrix.
+
+## Build from source
 
 ### Requirements
 
-- Android Studio
-- Android NDK (any recent version)
-- CMake (via SDK Manager)
-- Nothing Phone (3) with system version >= 2025-08-01
+- JDK 17
+- Android SDK with platform 35, the NDK and CMake 3.22 (Android Studio installs all three)
 
-### Setup
+### Steps
 
-1. Clone the repo
-2. Download `glyph-matrix-sdk-2.0.aar` from [Nothing's GlyphMatrix Developer Kit](https://github.com/Nothing-Developer-Programme/GlyphMatrix-Developer-Kit) and place it in `app/libs/`
-3. Download `freedoom1.wad` from [Freedoom releases](https://github.com/freedoom/freedoom/releases) and place it in `app/src/main/assets/`
-4. Open in Android Studio, build and run on your Nothing Phone (3)
-
-### From command line
+1. Clone the repository.
+2. Download `glyph-matrix-sdk-2.0.aar` from Nothing's
+   [GlyphMatrix Developer Kit](https://github.com/Nothing-Developer-Programme/GlyphMatrix-Developer-Kit)
+   and place it in `app/libs/`.
+3. Download `freedoom1.wad` from the
+   [Freedoom releases](https://github.com/freedoom/freedoom/releases) and place
+   it in `app/src/main/assets/`.
+4. Build and install:
 
 ```bash
 ./gradlew installDebug
 adb shell am start -n com.doon.app/.DoonActivity
 ```
 
-## Architecture
+`./gradlew assembleRelease` produces an unsigned APK, or a signed one if a
+`keystore.properties` file with `storeFile`, `storePassword`, `keyAlias` and
+`keyPassword` exists at the root of the project.
+
+## Source layout
 
 ```
 app/src/main/
 ├── cpp/
 │   ├── PureDOOM.h          # Single-header Doom engine
-│   ├── doom_jni.c          # JNI bridge (init, tick, framebuffer, input, state)
+│   ├── doom_jni.c          # JNI bridge: init, tick, framebuffer, input, sound
 │   └── CMakeLists.txt
 ├── java/com/doon/app/
-│   ├── DoonActivity.kt     # Main activity, game loop, mode switching
+│   ├── DoonActivity.kt     # Activity, game loop, mode switching
 │   ├── doom/
-│   │   ├── DoomEngine.kt   # Kotlin wrapper around JNI
+│   │   ├── DoomEngine.kt   # Kotlin wrapper around the JNI bridge, audio thread
 │   │   └── GlyphMode.kt    # OFF / FACE / MAP / FULLGLYPH
 │   ├── glyph/
-│   │   └── GlyphController.kt  # Nothing Glyph Matrix SDK wrapper
+│   │   └── GlyphController.kt  # Glyph Matrix SDK wrapper, device detection
 │   ├── render/
-│   │   ├── MatrixRenderer.kt       # Bitmap → 25x25 with dithering
-│   │   ├── GlyphFaceRenderer.kt    # Pixel art face (unused, real sprite used instead)
-│   │   └── RenderSettingsView.kt   # Settings panel with toggles + sliders
+│   │   └── MatrixRenderer.kt   # Picture to LED brightness values
 │   ├── input/
-│   │   ├── GyroController.kt       # Gyroscope turning
-│   │   ├── HeadingController.kt    # Magnetometer heading
-│   │   └── HapticController.kt     # Vibration feedback
+│   │   ├── GyroController.kt   # Gyroscope turning and tilt
+│   │   └── HapticController.kt # Vibration feedback
 │   └── ui/
-│       ├── ControlOverlay.kt   # RadialGamePad-based touch controls
-│       └── CropFrameView.kt    # Draggable crop rectangle
+│       ├── ControlOverlay.kt     # Toolbar and game pad container
+│       ├── GamePadView.kt        # Multi-touch direction pad and buttons
+│       ├── BlindControlView.kt   # Touch zones for FULLGLYPH
+│       ├── CropFrameView.kt      # Draggable crop rectangle
+│       └── RenderSettingsView.kt # Rendering settings panel
 └── assets/
-    └── freedoom1.wad        # Open-source Doom WAD (not in repo)
+    └── freedoom1.wad       # Game data, not in the repository
 ```
 
 ## Credits
 
-- **[PureDOOM](https://github.com/Daivuk/PureDOOM)** by David St-Louis — single-header Doom engine
-- **[Freedoom](https://freedoom.github.io/)** — open-source game data (BSD license)
-- **[RadialGamePad](https://github.com/Swordfish90/RadialGamePad)** by Filippo Scognamiglio — virtual gamepad library
-- **[Nothing Glyph Matrix SDK](https://github.com/Nothing-Developer-Programme/GlyphMatrix-Developer-Kit)** — LED matrix API
+- [PureDOOM](https://github.com/Daivuk/PureDOOM) by David St-Louis, a single-header port of the Doom source code released by id Software
+- [Freedoom](https://freedoom.github.io/), the free game data
+- [Glyph Matrix SDK](https://github.com/Nothing-Developer-Programme/GlyphMatrix-Developer-Kit) by Nothing
 
 ## License
 
-GPL-2.0 — see [LICENSE](LICENSE).
+GPL-2.0, see [LICENSE](LICENSE). The licences of the engine, the game data and
+the Glyph SDK are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+Doon is a hobby project. It is not affiliated with or endorsed by id Software,
+Bethesda or Nothing. DOOM is a registered trademark of id Software LLC.
 
 ## Author
 
-John Knipper — [code@jkn.me](mailto:code@jkn.me)
+John Knipper, [code@jkn.me](mailto:code@jkn.me)

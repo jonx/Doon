@@ -3,22 +3,24 @@ package com.doon.app.render
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
-import com.doon.app.glyph.GlyphController
 
 /**
- * Converts an RGB framebuffer bitmap into a 25x25 brightness array
- * suitable for the Glyph Matrix.
+ * Converts an RGB framebuffer bitmap into a square array of 0..255 levels,
+ * one per LED of the Glyph Matrix: 25x25 on Phone (3), 13x13 on Phone (4a) Pro.
  *
- * Uses a hybrid approach: full 0-255 brightness range for base luminance,
- * plus ordered dithering to add sub-level detail. This exploits the fact
- * that the Glyph Matrix supports 256 brightness levels per LED.
+ * Uses the full grey range for base luminance, plus optional ordered
+ * dithering to add sub-level detail.
  */
-class MatrixRenderer {
+class MatrixRenderer(private val OUT: Int = 25) {
+
+    /** The 13x13 matrix has a quarter of the LEDs: it needs a different starting point. */
+    val compact: Boolean = OUT < 20
 
     companion object {
-        const val OUT = GlyphController.MATRIX_SIZE // 25
 
         // Bayer 4x4 ordered dither matrix, normalized to 0..1
+        const val DEFAULT_CROP_BOTTOM = 0.80f
+
         private val BAYER4 = floatArrayOf(
              0f/16f,  8f/16f,  2f/16f, 10f/16f,
             12f/16f,  4f/16f, 14f/16f,  6f/16f,
@@ -30,28 +32,35 @@ class MatrixRenderer {
     private val scaledBitmap = Bitmap.createBitmap(OUT, OUT, Bitmap.Config.ARGB_8888)
     private val scaledCanvas = Canvas(scaledBitmap)
     private val scalePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-    private val outputFrame = IntArray(GlyphController.FRAME_LENGTH)
+    private val outputFrame = IntArray(OUT * OUT)
     private val pixelBuffer = IntArray(OUT * OUT)
 
     // Toggleable enhancements
     var enableContrast: Boolean = true
-    var enableDithering: Boolean = true
+    // At 13x13 the dither pattern is as coarse as the picture and reads as noise.
+    var enableDithering: Boolean = !compact
     var enableGamma: Boolean = true
-    var enableEdgeSharpen: Boolean = false
+    var enableEdgeSharpen: Boolean = compact
     var enableInvert: Boolean = false
     var enableAdaptiveBrightness: Boolean = false
 
-    var contrastBoost: Float = 1.8f
+    var contrastBoost: Float = if (compact) 2.4f else 1.8f
     var brightnessOffset: Float = -40f
     var gammaCorrection: Float = 0.6f
     var ditherStrength: Float = 40f
 
     // Viewport crop: fractions of the source image (0.0 - 1.0)
     // Set by the CropFrameView drag rectangle
-    var cropFracLeft: Float = 0.0f
+    var cropFracLeft: Float = defaultCropLeft
     var cropFracTop: Float = 0.0f
-    var cropFracRight: Float = 1.0f
-    var cropFracBottom: Float = 0.80f  // default: cut Doom status bar
+    var cropFracRight: Float = defaultCropRight
+    var cropFracBottom: Float = DEFAULT_CROP_BOTTOM
+
+    // Default crop. The status bar is always cut. On 25x25 the whole width is kept
+    // (letterboxed); on 13x13 a letterboxed frame would be 13x6, so the default is the
+    // central square of the 3D view, which fills every LED.
+    val defaultCropLeft: Float get() = if (compact) 0.25f else 0f
+    val defaultCropRight: Float get() = if (compact) 0.75f else 1f
 
     fun render(source: Bitmap): IntArray {
         val sw = source.width
@@ -65,7 +74,7 @@ class MatrixRenderer {
         val cropH = srcBottom - srcTop
         if (cropW <= 0 || cropH <= 0) return outputFrame
 
-        // Fit into 25x25 maintaining aspect ratio (letterbox, no stretch)
+        // Fit into the matrix maintaining aspect ratio (letterbox, no stretch)
         val cropAspect = cropW.toFloat() / cropH
         val dstW: Int
         val dstH: Int
@@ -152,7 +161,7 @@ class MatrixRenderer {
         return outputFrame
     }
 
-    /** Simple 3x3 sharpen on the 25x25 pixel buffer */
+    /** Simple 3x3 sharpen on the downscaled pixel buffer */
     private fun applySharpen() {
         val copy = pixelBuffer.copyOf()
         for (y in 1 until OUT - 1) {

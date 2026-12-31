@@ -56,10 +56,13 @@ class DoomEngine {
     // Audio: PureDOOM outputs 11025 Hz stereo 16-bit
     private val SAMPLE_RATE = 11025
     private val SOUND_SAMPLES = 512 // samples per call
-    private val soundBuffer = ShortArray(SOUND_SAMPLES * 2) // stereo
     private var audioTrack: AudioTrack? = null
 
     private var initialized = false
+
+    /** True once the engine has quit or failed. The process has to end before Doom can run again. */
+    @Volatile var stopped = false
+        private set
 
     /**
      * Extract WAD from assets and initialize the engine.
@@ -87,12 +90,31 @@ class DoomEngine {
      * Run one game tick and return the rendered frame.
      */
     fun tick(): Bitmap {
-        if (!initialized) return framebuffer
-        nativeTick()
+        if (!initialized || stopped) return framebuffer
+        if (!nativeTick()) {
+            // Quit from the menu, or a fatal engine error. The C state cannot be reused.
+            stopped = true
+            return framebuffer
+        }
         nativeGetFramebuffer(pixelBuffer)
         framebuffer.setPixels(pixelBuffer, 0, DOOM_WIDTH, 0, 0, DOOM_WIDTH, DOOM_HEIGHT)
-        pumpAudio()
+        // Audio pumped on separate thread — never block the game loop
         return framebuffer
+    }
+
+    private var audioThread: Thread? = null
+    @Volatile private var audioRunning = false
+    @Volatile private var audioPaused = false
+
+    /** Silence while the app is in the background. */
+    fun pauseAudio() {
+        audioPaused = true
+        try { audioTrack?.pause() } catch (_: Exception) {}
+    }
+
+    fun resumeAudio() {
+        audioPaused = false
+        try { audioTrack?.play() } catch (_: Exception) {}
     }
 
     private fun initAudio() {
@@ -121,21 +143,34 @@ class DoomEngine {
                 .build()
             audioTrack?.play()
             Log.i(TAG, "Audio initialized: ${SAMPLE_RATE}Hz stereo")
+
+            // Pump audio on its own thread so it never blocks rendering
+            audioRunning = true
+            audioThread = Thread({
+                val localBuffer = ShortArray(SOUND_SAMPLES * 2)
+                while (audioRunning) {
+                    try {
+                        if (audioPaused || stopped) {
+                            Thread.sleep(20)
+                            continue
+                        }
+                        val written = nativeGetSoundBuffer(localBuffer, SOUND_SAMPLES)
+                        if (written > 0) {
+                            audioTrack?.write(localBuffer, 0, written)
+                        } else {
+                            Thread.sleep(5)
+                        }
+                    } catch (e: Exception) {
+                        Thread.sleep(10)
+                    }
+                }
+            }, "DoomAudio").apply {
+                isDaemon = true
+                start()
+            }
         } catch (e: Exception) {
             Log.e(TAG, "Audio init failed", e)
             audioTrack = null
-        }
-    }
-
-    private fun pumpAudio() {
-        val track = audioTrack ?: return
-        try {
-            val written = nativeGetSoundBuffer(soundBuffer, SOUND_SAMPLES)
-            if (written > 0) {
-                track.write(soundBuffer, 0, written)
-            }
-        } catch (e: Exception) {
-            // Don't crash the game loop over audio issues
         }
     }
 
@@ -172,6 +207,9 @@ class DoomEngine {
     }
 
     fun shutdown() {
+        audioRunning = false
+        audioThread?.join(500)
+        audioThread = null
         if (initialized) {
             nativeShutdown()
             initialized = false
@@ -194,11 +232,14 @@ class DoomEngine {
             return outFile
         }
         Log.i(TAG, "Extracting WAD from assets: $assetName")
+        // Copy to a temporary name first: an interrupted copy must never pass for the WAD.
+        val partial = File(context.filesDir, "$targetName.part")
         context.assets.open(assetName).use { input ->
-            FileOutputStream(outFile).use { output ->
-                input.copyTo(output, bufferSize = 8192)
+            FileOutputStream(partial).use { output ->
+                input.copyTo(output, bufferSize = 64 * 1024)
             }
         }
+        if (!partial.renameTo(outFile)) throw java.io.IOException("Could not move the WAD into place")
         Log.i(TAG, "WAD extracted: ${outFile.length()} bytes")
         return outFile
     }
@@ -206,7 +247,7 @@ class DoomEngine {
     // ── JNI Declarations ─────────────────────────────────
 
     private external fun nativeInit(wadPath: String): Boolean
-    private external fun nativeTick()
+    private external fun nativeTick(): Boolean
     private external fun nativeGetFramebuffer(pixels: IntArray)
     private external fun nativeKeyDown(key: Int)
     private external fun nativeKeyUp(key: Int)
